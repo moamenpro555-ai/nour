@@ -7,7 +7,7 @@ const store = {
 };
 // لو عايز الموقع يشتغل من غير ما يطلب مفتاح من أي حد: حط مفتاحك هنا (هيبقى ظاهر لأي حد يفتح الملف!)
 const EMBEDDED_KEY = "";   // مثال: "sk-ant-api03-..."
-const GEMINI_MODEL = "gemini-4-hydrogen";   // موديل سريع (غيّره لو ظهر خطأ)
+const GEMINI_MODEL = "gemini-flash-lite-latest";   // موديل سريع وخفيف
 let GEMINI_KEY = store.get("nour_gemini");
 let API_KEY = EMBEDDED_KEY || store.get("nour_anthropic");
 let ELEVEN_KEY = store.get("nour_eleven"), ELEVEN_VOICE = store.get("nour_voice");
@@ -138,7 +138,7 @@ async function go() {
         generationConfig: Object.assign({ maxOutputTokens: 300 }, extra)
       });
       // نجرب موديلات وإعدادات تفكير أقل، ونرجع لأبسط واحد لو أي حاجة مش مدعومة
-      const models = [GEMINI_MODEL, "gemini-flash-latest"];
+      const models = [GEMINI_MODEL, "gemini-4-hydrogen", "gemini-flash-latest"];
       const configs = [{ thinkingConfig: { thinkingLevel: "low" } }, { thinkingConfig: { thinkingBudget: 0 } }, {}];
       let r = null, lastErr = "";
       outer: for (const m of models) for (const c of configs) {
@@ -206,7 +206,8 @@ async function go() {
     b.textContent = text; history.push({ role: 'assistant', content: text });
     speak(text);
   } catch (e) {
-    b.textContent = 'حصلت مشكلة: ' + e.message; history.pop(); status.textContent = 'جاهزة نتكلم 🎙️';
+    console.error(e);
+    b.textContent = 'نور مشغولة دلوقتي ⏳ جرّب كمان شوية.'; history.pop(); status.textContent = 'جاهزة نتكلم 🎙️';
   } finally { btn.disabled = false; }
 }
 btn.onclick = go;
