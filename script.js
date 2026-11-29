@@ -7,7 +7,7 @@ const store = {
 };
 // لو عايز الموقع يشتغل من غير ما يطلب مفتاح من أي حد: حط مفتاحك هنا (هيبقى ظاهر لأي حد يفتح الملف!)
 const EMBEDDED_KEY = "";   // مثال: "sk-ant-api03-..."
-const GEMINI_MODEL = "gemini-flash-latest";
+const GEMINI_MODEL = "gemini-4-hydrogen";   // موديل سريع (غيّره لو ظهر خطأ)
 let GEMINI_KEY = store.get("nour_gemini");
 let API_KEY = EMBEDDED_KEY || store.get("nour_anthropic");
 let ELEVEN_KEY = store.get("nour_eleven"), ELEVEN_VOICE = store.get("nour_voice");
@@ -132,16 +132,43 @@ async function go() {
   btn.disabled = true; status.textContent = 'بتفكر...';
   try {
     if (!WORKER_URL && !API_KEY && GEMINI_KEY) {
-      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL + ":generateContent?key=" + encodeURIComponent(GEMINI_KEY), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYS }] },
-          contents: history.slice(-12).map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))
-        })
+      const payload = extra => JSON.stringify({
+        systemInstruction: { parts: [{ text: SYS }] },
+        contents: history.slice(-12).map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+        generationConfig: Object.assign({ maxOutputTokens: 300 }, extra)
       });
-      const d = await r.json();
-      if (!r.ok) throw new Error((d.error && d.error.message) || r.status);
-      const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("").trim();
+      // نجرب موديلات وإعدادات تفكير أقل، ونرجع لأبسط واحد لو أي حاجة مش مدعومة
+      const models = [GEMINI_MODEL, "gemini-flash-latest"];
+      const configs = [{ thinkingConfig: { thinkingLevel: "low" } }, { thinkingConfig: { thinkingBudget: 0 } }, {}];
+      let r = null, lastErr = "";
+      outer: for (const m of models) for (const c of configs) {
+        r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + m + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(GEMINI_KEY), {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: payload(c)
+        });
+        if (r.ok) break outer;
+        let d = {}; try { d = await r.json(); } catch (e) {}
+        lastErr = (d.error && d.error.message) || r.status;
+        if (r.status !== 400 && r.status !== 404) throw new Error(lastErr);
+        r = null;
+      }
+      if (!r) throw new Error(lastErr || "Gemini مش متاح");
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = "", text = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n"); buf = lines.pop();
+        for (const ln of lines) {
+          if (!ln.startsWith("data:")) continue;
+          try {
+            const j = JSON.parse(ln.slice(5));
+            text += (j.candidates?.[0]?.content?.parts || []).map(p => p.thought ? "" : (p.text || "")).join("");
+            if (text) { b.textContent = text; msgs.scrollTop = msgs.scrollHeight; }
+          } catch (e) {}
+        }
+      }
+      text = text.trim();
       if (!text) throw new Error("رد فاضي من Gemini");
       b.textContent = text; history.push({ role: 'assistant', content: text });
       speak(text);
