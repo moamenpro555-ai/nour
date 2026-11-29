@@ -1,7 +1,14 @@
-// ضع مفتاح Anthropic API هنا (من console.anthropic.com) - للتجربة الشخصية بس
-const API_KEY = "ضع_المفتاح_هنا";
+// للموقع المنشور على الإنترنت (GitHub Pages): استخدم WORKER_URL (انظر ملف worker.js) واترك API_KEY فاضي.
+// للتجربة على جهازك فقط: ضع مفتاح Anthropic في API_KEY (حروف إنجليزي فقط).
+const WORKER_URL = "";   // مثال: "https://sara-chat.your-name.workers.dev"
+const store = {
+  get: k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+let API_KEY = store.get("nour_anthropic");
+let ELEVEN_KEY = store.get("nour_eleven"), ELEVEN_VOICE = store.get("nour_voice");
 const MODEL = "claude-sonnet-5-5";
-const SYS = "أنت سارة، شخصية افتراضية خيالية ودودة ومرحة (مش شخص حقيقي). بتتكلمي مع المستخدم بصوتك، فخلي ردودك قصيرة (جملة لثلاثة) وبالعامية المصرية، من غير رموز أو إيموجي أو قوائم.";
+const SYS = "أنت نور، شخصية افتراضية خيالية ودودة ومرحة (مش شخص حقيقي). بتتكلمي مع المستخدم بصوتك، فخلي ردودك قصيرة (جملة لثلاثة) وبالعامية المصرية، من غير رموز أو إيموجي أو قوائم.";
 
 const msgs = document.getElementById('msgs'), inp = document.getElementById('in');
 const btn = document.getElementById('send'), micBtn = document.getElementById('mic'), muteBtn = document.getElementById('mute');
@@ -16,25 +23,79 @@ function add(t, c) {
 }
 
 // ---- الصوت (كلام الشخصية) ----
+// الصوت الطبيعي الحقيقي: بيتجاب من ElevenLabs عن طريق الـ Worker (لو WORKER_URL موجود).
+// لو مش متاح، بنستخدم أحسن صوت في المتصفح (في Edge فيه أصوات عربي طبيعية جداً).
+let currentAudio = null;
+
 function loadVoices() { voices = speechSynthesis.getVoices(); }
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
 
-function speak(text) {
-  if (muted || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
+function stopSpeaking() {
+  if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  charEl.classList.remove('speaking');
+}
+function speakingUI(on) {
+  charEl.classList.toggle('speaking', on);
+  status.textContent = on ? 'بتتكلم...' : 'جاهزة نتكلم 🎙️';
+}
+function cleanForSpeech(t) {
+  return t.replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/[*_#`~>]/g, '').replace(/\s+/g, ' ').trim();
+}
+function pickVoice() {
+  const ar = voices.filter(v => v.lang.toLowerCase().startsWith('ar'));
+  const score = v => (/natural|online/i.test(v.name) ? 4 : 0) + (v.lang === 'ar-EG' ? 2 : 0) + (/salma|hoda|female|laila|zariyah/i.test(v.name) ? 1 : 0);
+  return ar.sort((a, b) => score(b) - score(a))[0];
+}
+function speakBrowser(text) {
+  if (!('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'ar-EG';
-  const v = voices.find(v => v.lang === 'ar-EG') || voices.find(v => v.lang.startsWith('ar'));
-  if (v) u.voice = v;
-  u.rate = 1; u.pitch = 1.1;
-  u.onstart = () => { charEl.classList.add('speaking'); status.textContent = 'بتتكلم...'; };
-  u.onend = u.onerror = () => { charEl.classList.remove('speaking'); status.textContent = 'جاهزة نتكلم 🎙️'; };
+  const v = pickVoice();
+  u.lang = v ? v.lang : 'ar-EG'; if (v) u.voice = v;
+  u.rate = 0.97; u.pitch = 1;
+  u.onstart = () => speakingUI(true);
+  u.onend = u.onerror = () => speakingUI(false);
   speechSynthesis.speak(u);
+}
+async function speak(raw) {
+  if (muted) return;
+  stopSpeaking();
+  const text = cleanForSpeech(raw);
+  if (!text) return;
+  if (WORKER_URL) {
+    try {
+      const r = await fetch(WORKER_URL.replace(/\/$/, '') + '/tts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text })
+      });
+      if (!r.ok) throw new Error(r.status);
+      const url = URL.createObjectURL(await r.blob());
+      currentAudio = new Audio(url);
+      currentAudio.onplay = () => speakingUI(true);
+      currentAudio.onended = currentAudio.onerror = () => speakingUI(false);
+      await currentAudio.play();
+      return;
+    } catch (e) { /* نرجع للصوت العادي */ }
+  } else if (ELEVEN_KEY && ELEVEN_VOICE) {
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(ELEVEN_VOICE) + "?output_format=mp3_44100_128", {
+        method: 'POST',
+        headers: { 'xi-api-key': ELEVEN_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: text.slice(0, 600), model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.45, similarity_boost: 0.75, style: 0.3 } })
+      });
+      if (!r.ok) throw new Error(r.status);
+      currentAudio = new Audio(URL.createObjectURL(await r.blob()));
+      currentAudio.onplay = () => speakingUI(true);
+      currentAudio.onended = currentAudio.onerror = () => speakingUI(false);
+      await currentAudio.play();
+      return;
+    } catch (e) { /* نرجع للصوت العادي */ }
+  }
+  speakBrowser(text);
 }
 
 muteBtn.onclick = () => {
   muted = !muted; muteBtn.textContent = muted ? '🔇' : '🔊';
-  if (muted) { speechSynthesis.cancel(); charEl.classList.remove('speaking'); }
+  if (muted) stopSpeaking();
 };
 
 // ---- المايك (كلامك) ----
@@ -49,14 +110,14 @@ if (SR) {
 
 micBtn.onclick = () => {
   if (!rec) return;
-  speechSynthesis.cancel(); charEl.classList.remove('speaking');
+  stopSpeaking();
   if (listening) { rec.stop(); return; }
   listening = true; micBtn.classList.add('on'); status.textContent = 'سامعاك...';
   rec.start();
 };
 
 // ---- الشات ----
-add("أهلاً! أنا سارة 👋 اضغط على المايك وكلمني.", 'b');
+add("أهلاً! أنا نور 👋 اضغط على المايك وكلمني.", 'b');
 
 async function go() {
   const t = inp.value.trim();
@@ -66,14 +127,17 @@ async function go() {
   const b = add('...', 'b');
   btn.disabled = true; status.textContent = 'بتفكر...';
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+    if (!WORKER_URL && !API_KEY) { dlg && dlg.showModal(); throw new Error("حط مفتاح Anthropic من زر ⚙️ الأول"); };
+    const url = WORKER_URL || "https://api.anthropic.com/v1/messages";
+    const headers = { "Content-Type": "application/json" };
+    if (!WORKER_URL) {
+      headers["x-api-key"] = API_KEY;
+      headers["anthropic-version"] = "2023-06-01";
+      headers["anthropic-dangerous-direct-browser-access"] = "true";
+    }
+    const res = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": API_KEY,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true"
-      },
+      headers,
       body: JSON.stringify({ model: MODEL, max_tokens: 400, system: SYS, messages: history })
     });
     const data = await res.json();
@@ -87,3 +151,19 @@ async function go() {
 }
 btn.onclick = go;
 inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+
+// ---- الإعدادات ----
+const dlg = document.getElementById('dlg');
+if (dlg) {
+  const kA = document.getElementById('kA'), kE = document.getElementById('kE'), kV = document.getElementById('kV');
+  const open = () => { kA.value = API_KEY; kE.value = ELEVEN_KEY; kV.value = ELEVEN_VOICE; dlg.showModal(); };
+  document.getElementById('settings').onclick = open;
+  document.getElementById('closeDlg').onclick = () => dlg.close();
+  document.getElementById('saveKeys').onclick = () => {
+    API_KEY = kA.value.trim(); ELEVEN_KEY = kE.value.trim(); ELEVEN_VOICE = kV.value.trim();
+    store.set("nour_anthropic", API_KEY); store.set("nour_eleven", ELEVEN_KEY); store.set("nour_voice", ELEVEN_VOICE);
+    dlg.close();
+  };
+  if (WORKER_URL) document.getElementById('settings').style.display = 'none';
+  else if (!API_KEY) open();
+}
