@@ -129,7 +129,20 @@ async function go() {
   const b = add('...', 'b');
   btn.disabled = true; status.textContent = 'بتفكر...';
   try {
-    if (!WORKER_URL && !API_KEY) { dlg && dlg.showModal(); throw new Error("حط مفتاح Anthropic من زر ⚙️ الأول"); };
+    if (!WORKER_URL && !API_KEY) {
+      // من غير أي مفتاح: خدمة مجانية خارجية (Pollinations)
+      const r = await fetch("https://text.pollinations.ai/openai", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "openai", messages: [{ role: "system", content: SYS }, ...history.slice(-12)] })
+      });
+      if (!r.ok) throw new Error("الخدمة المجانية مش متاحة دلوقتي (" + r.status + ")");
+      const d = await r.json();
+      const text = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content || "").trim();
+      if (!text) throw new Error("رد فاضي من الخدمة");
+      b.textContent = text; history.push({ role: 'assistant', content: text });
+      speak(text);
+      return;
+    }
     const url = WORKER_URL || "https://api.anthropic.com/v1/messages";
     const headers = { "Content-Type": "application/json" };
     if (!WORKER_URL) {
@@ -166,6 +179,5 @@ if (dlg) {
     store.set("nour_anthropic", API_KEY); store.set("nour_eleven", ELEVEN_KEY); store.set("nour_voice", ELEVEN_VOICE);
     dlg.close();
   };
-  if (WORKER_URL || EMBEDDED_KEY) document.getElementById('settings').style.display = 'none';
-  else if (!API_KEY) open();
+  document.getElementById('settings').style.display = 'none';
 }
