@@ -5,7 +5,9 @@ const store = {
   get: k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
 };
-let API_KEY = store.get("nour_anthropic");
+// لو عايز الموقع يشتغل من غير ما يطلب مفتاح من أي حد: حط مفتاحك هنا (هيبقى ظاهر لأي حد يفتح الملف!)
+const EMBEDDED_KEY = "";   // مثال: "sk-ant-api03-..."
+let API_KEY = EMBEDDED_KEY || store.get("nour_anthropic");
 let ELEVEN_KEY = store.get("nour_eleven"), ELEVEN_VOICE = store.get("nour_voice");
 const MODEL = "claude-sonnet-5-5";
 const SYS = "أنت نور، شخصية افتراضية خيالية ودودة ومرحة (مش شخص حقيقي). بتتكلمي مع المستخدم بصوتك، فخلي ردودك قصيرة (جملة لثلاثة) وبالعامية المصرية، من غير رموز أو إيموجي أو قوائم.";
@@ -164,6 +166,6 @@ if (dlg) {
     store.set("nour_anthropic", API_KEY); store.set("nour_eleven", ELEVEN_KEY); store.set("nour_voice", ELEVEN_VOICE);
     dlg.close();
   };
-  if (WORKER_URL) document.getElementById('settings').style.display = 'none';
+  if (WORKER_URL || EMBEDDED_KEY) document.getElementById('settings').style.display = 'none';
   else if (!API_KEY) open();
 }
