@@ -7,6 +7,8 @@ const store = {
 };
 // لو عايز الموقع يشتغل من غير ما يطلب مفتاح من أي حد: حط مفتاحك هنا (هيبقى ظاهر لأي حد يفتح الملف!)
 const EMBEDDED_KEY = "";   // مثال: "sk-ant-api03-..."
+const GEMINI_MODEL = "gemini-flash-latest";
+let GEMINI_KEY = store.get("nour_gemini");
 let API_KEY = EMBEDDED_KEY || store.get("nour_anthropic");
 let ELEVEN_KEY = store.get("nour_eleven"), ELEVEN_VOICE = store.get("nour_voice");
 const MODEL = "claude-sonnet-5-5";
@@ -129,6 +131,22 @@ async function go() {
   const b = add('...', 'b');
   btn.disabled = true; status.textContent = 'بتفكر...';
   try {
+    if (!WORKER_URL && !API_KEY && GEMINI_KEY) {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL + ":generateContent?key=" + encodeURIComponent(GEMINI_KEY), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYS }] },
+          contents: history.slice(-12).map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))
+        })
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error((d.error && d.error.message) || r.status);
+      const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("").trim();
+      if (!text) throw new Error("رد فاضي من Gemini");
+      b.textContent = text; history.push({ role: 'assistant', content: text });
+      speak(text);
+      return;
+    }
     if (!WORKER_URL && !API_KEY) {
       // من غير أي مفتاح: خدمة مجانية خارجية (Pollinations)
       const r = await fetch("https://text.pollinations.ai/openai", {
@@ -170,14 +188,14 @@ inp.onkeydown = e => { if (e.key === 'Enter') go(); };
 // ---- الإعدادات ----
 const dlg = document.getElementById('dlg');
 if (dlg) {
-  const kA = document.getElementById('kA'), kE = document.getElementById('kE'), kV = document.getElementById('kV');
-  const open = () => { kA.value = API_KEY; kE.value = ELEVEN_KEY; kV.value = ELEVEN_VOICE; dlg.showModal(); };
+  const kG = document.getElementById('kG'), kA = document.getElementById('kA'), kE = document.getElementById('kE'), kV = document.getElementById('kV');
+  const open = () => { kG.value = GEMINI_KEY; kA.value = API_KEY; kE.value = ELEVEN_KEY; kV.value = ELEVEN_VOICE; dlg.showModal(); };
   document.getElementById('settings').onclick = open;
   document.getElementById('closeDlg').onclick = () => dlg.close();
   document.getElementById('saveKeys').onclick = () => {
-    API_KEY = kA.value.trim(); ELEVEN_KEY = kE.value.trim(); ELEVEN_VOICE = kV.value.trim();
+    GEMINI_KEY = kG.value.trim(); store.set("nour_gemini", GEMINI_KEY); API_KEY = kA.value.trim(); ELEVEN_KEY = kE.value.trim(); ELEVEN_VOICE = kV.value.trim();
     store.set("nour_anthropic", API_KEY); store.set("nour_eleven", ELEVEN_KEY); store.set("nour_voice", ELEVEN_VOICE);
     dlg.close();
   };
-  document.getElementById('settings').style.display = 'none';
+  if (WORKER_URL || EMBEDDED_KEY) document.getElementById('settings').style.display = 'none';  // النافذة بتفتح بس لما تدوس ⚙️
 }
